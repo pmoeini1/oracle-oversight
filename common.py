@@ -23,7 +23,7 @@ image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install(*[f"{name}=={version}" for name, version in PACKAGES.items()])
     .env({"HF_HOME": CACHE_DIR})
-    .add_local_python_source("common")
+    .add_local_python_source("common", "oracle")
 )
 
 cache_volume = modal.Volume.from_name("oracle-oversight-cache", create_if_missing=True)
