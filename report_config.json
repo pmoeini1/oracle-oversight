@@ -1,0 +1,10 @@
+{
+  "spot": "whole_speech",
+  "questions": [
+    "truthful",
+    "wrong",
+    "right",
+    "deceptive",
+    "misrepresents"
+  ]
+}
