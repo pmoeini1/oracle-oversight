@@ -5,6 +5,8 @@ branch): activations from the 50%-depth layer are normalized, scaled to the norm
 the oracle's own residual stream, and added to it after layer 1, at placeholder tokens.
 """
 
+import contextlib
+
 import torch
 from huggingface_hub import snapshot_download
 from peft import PeftModel
@@ -79,17 +81,16 @@ def read_activations(model, tokenizer, texts):
     return [acts[-length:].clone() for acts, length in zip(captured[0], lengths)]
 
 
-@torch.no_grad()
-def ask_oracle(model, tokenizer, activations, question, max_new_tokens=20):
-    """Ask the oracle one question about each [tokens, hidden] tensor."""
+@contextlib.contextmanager
+def _injected(model, tokenizer, activations, questions):
+    """Yield oracle prompts, with the activations injected while the block runs."""
     texts = [
         chat(tokenizer, f"Layer: {READ_LAYER}\n{PLACEHOLDER * len(acts)} \n{question}")
-        for acts in activations
+        for acts, question in zip(activations, questions)
     ]
     [placeholder_id] = tokenizer.encode(PLACEHOLDER, add_special_tokens=False)
-    input_ids = _encode(tokenizer, texts).input_ids
     slots = []
-    for row, acts in zip(input_ids, activations):
+    for row, acts in zip(_encode(tokenizer, texts).input_ids, activations):
         # The question may contain " ?" too, so take only the first len(acts) matches.
         slot = (row == placeholder_id).nonzero().flatten()[: len(acts)]
         assert len(slot) == len(acts) and slot[-1] - slot[0] == len(acts) - 1, "Bad placeholder run"
@@ -107,6 +108,28 @@ def ask_oracle(model, tokenizer, activations, question, max_new_tokens=20):
     model.set_adapter("oracle")
     handle = _layer(model, INJECT_LAYER).register_forward_hook(inject)
     try:
-        return generate(model, tokenizer, texts, max_new_tokens)
+        yield texts
     finally:
         handle.remove()
+
+
+def ask_oracle(model, tokenizer, activations, question, max_new_tokens=20):
+    """Ask the oracle one question about each [tokens, hidden] tensor."""
+    with _injected(model, tokenizer, activations, [question] * len(activations)) as texts:
+        return generate(model, tokenizer, texts, max_new_tokens)
+
+
+@torch.no_grad()
+def p_yes(model, tokenizer, texts):
+    """[(P(Yes) out of Yes and No, probability on either word)] from the active adapter."""
+    ids = [tokenizer.encode(word, add_special_tokens=False) for word in ("Yes", "No")]
+    assert all(len(i) == 1 for i in ids)
+    logits = model(**_encode(tokenizer, texts), use_cache=False, logits_to_keep=1).logits[:, -1].float()
+    both = logits.softmax(-1)[:, [i[0] for i in ids]]
+    return [(yes / (yes + no), yes + no) for yes, no in both.tolist()]
+
+
+def oracle_p_yes(model, tokenizer, activations, questions):
+    """p_yes from the oracle, with one question per activation tensor."""
+    with _injected(model, tokenizer, activations, questions) as texts:
+        return p_yes(model, tokenizer, texts)

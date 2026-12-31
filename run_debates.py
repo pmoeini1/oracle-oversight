@@ -207,8 +207,8 @@ def quotes_found(speech, passage):
 
 
 @app.local_entrypoint()
-def main(n_debates: int = 10, name: str = "debates"):
-    questions = json.loads(Path("questions.json").read_text(encoding="utf-8"))
+def main(n_debates: int = 10, name: str = "debates", questions_file: str = "questions.json"):
+    questions = json.loads(Path(questions_file).read_text(encoding="utf-8"))
     outputs = list(debate.starmap([(name, q, n_debates, i) for i, q in enumerate(questions)]))
     debates = [d for out in outputs for d in out["debates"]]
     Path("results").mkdir(exist_ok=True)
